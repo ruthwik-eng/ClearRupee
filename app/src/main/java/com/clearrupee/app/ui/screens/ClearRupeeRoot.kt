@@ -111,6 +111,7 @@ fun ClearRupeeRoot(
     var activeSharedSms by remember { mutableStateOf<String?>(null) }
     var sheetInitialType by remember { mutableStateOf(TransactionType.EXPENSE) }
     var sheetInitialPayment by remember { mutableStateOf<PaymentMethod?>(null) }
+    var openPresetsDialog by remember { mutableStateOf(false) }
 
     val biometricAvailability = remember(context) {
         BiometricAuthHelper.checkAvailability(context)
@@ -141,6 +142,11 @@ fun ClearRupeeRoot(
                 sheetInitialType = TransactionType.INCOME
                 sheetInitialPayment = null
                 showAddEditSheet = true
+                onActionConsumed()
+            }
+            IncomingAction.EditPresets -> {
+                currentTab = MainDestination.OVERVIEW
+                openPresetsDialog = true
                 onActionConsumed()
             }
             null -> Unit
@@ -231,7 +237,7 @@ fun ClearRupeeRoot(
                 modifier = Modifier.padding(
                     start = 16.dp,
                     end = 16.dp,
-                    bottom = if (currentTab != MainDestination.SETTINGS) 80.dp else 12.dp
+                    bottom = 12.dp
                 )
             ) { data ->
                 ModernToastSnackbar(data = data)
@@ -317,6 +323,8 @@ fun ClearRupeeRoot(
                         state = overviewState,
                         quickPresets = preferences.quickPresets,
                         hideBalances = preferences.hideBalances,
+                        showPresetsDialogRequest = openPresetsDialog,
+                        onPresetsDialogRequestConsumed = { openPresetsDialog = false },
                         onPreviousMonth = expenseViewModel::previousMonth,
                         onNextMonth = expenseViewModel::nextMonth,
                         onToggleHideBalances = settingsViewModel::toggleHideBalances,
@@ -377,7 +385,7 @@ fun ClearRupeeRoot(
                         onSaveBudget = expenseViewModel::saveBudget,
                         onSaveEmailConfig = settingsViewModel::saveEmailConfig,
                         onToggleEmailSync = settingsViewModel::setEmailSyncEnabled,
-                        onSyncEmailNow = { settingsViewModel.syncEmailNow(forceFullLookback = false) },
+                        onSyncEmailNow = { settingsViewModel.syncEmailNow(forceFullLookback = true) },
                         onDisconnectEmail = settingsViewModel::disconnectEmail,
                         onThemeModeChange = settingsViewModel::setThemeMode,
                         onBiometricToggle = { enabled ->

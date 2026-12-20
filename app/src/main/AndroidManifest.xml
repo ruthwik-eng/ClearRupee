@@ -47,6 +47,9 @@
                 <data
                     android:host="add-income"
                     android:scheme="clearrupee" />
+                <data
+                    android:host="edit-presets"
+                    android:scheme="clearrupee" />
             </intent-filter>
 
             <meta-data

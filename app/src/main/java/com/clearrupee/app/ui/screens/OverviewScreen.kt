@@ -55,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +90,8 @@ fun OverviewScreen(
     state: OverviewUiState,
     quickPresets: List<QuickPreset>,
     hideBalances: Boolean,
+    showPresetsDialogRequest: Boolean = false,
+    onPresetsDialogRequestConsumed: () -> Unit = {},
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onToggleHideBalances: () -> Unit,
@@ -107,6 +110,13 @@ fun OverviewScreen(
     val extended = LocalClearRupeeColors.current
     val isDark = extended.isDark
     var showPresetsDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showPresetsDialogRequest) {
+        if (showPresetsDialogRequest) {
+            showPresetsDialog = true
+            onPresetsDialogRequestConsumed()
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),

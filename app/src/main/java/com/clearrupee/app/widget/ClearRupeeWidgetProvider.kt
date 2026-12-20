@@ -150,6 +150,15 @@ class ClearRupeeWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
+            val editPresetsPending = PendingIntent.getActivity(
+                context,
+                3,
+                Intent(Intent.ACTION_VIEW, Uri.parse("clearrupee://edit-presets"), context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
             for (widgetId in appWidgetIds) {
                 val views = RemoteViews(context.packageName, R.layout.widget_clearrupee).apply {
                     setTextViewText(R.id.widget_month_label, "ClearRupee • $monthLabel")
@@ -169,6 +178,7 @@ class ClearRupeeWidgetProvider : AppWidgetProvider() {
                     }
 
                     setOnClickPendingIntent(R.id.widget_summary_tap, openAppPending)
+                    setOnClickPendingIntent(R.id.widget_edit_presets_btn, editPresetsPending)
                     setOnClickPendingIntent(R.id.widget_add_cash_btn, addCashPending)
 
                     for (i in PRESET_CONTAINER_IDS.indices) {

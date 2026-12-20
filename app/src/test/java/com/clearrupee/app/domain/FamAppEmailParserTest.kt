@@ -173,6 +173,46 @@ class FamAppEmailParserTest {
     }
 
     @Test
+    fun parsesFamXSuccessfullyReceivedHtmlEmail() {
+        val html = """
+            <html>
+              <body>
+                <p>Hey Sample User,</p>
+                <p>You have successfully received</p>
+                <h1>&#8377;60.0</h1>
+                <p>from <strong>Sample Sender</strong></p>
+                <table>
+                  <tr><td>Transaction ID :</td><td>FMRCV0000000060</td></tr>
+                  <tr><td>Date :</td><td>11:13 PM IST, 16 December 2026</td></tr>
+                  <tr><td>Updated Balance :</td><td>&#8377;127.06</td></tr>
+                </table>
+                <p>Disclaimer: Please do not share your FamApp OTP or card details.</p>
+              </body>
+            </html>
+        """.trimIndent()
+
+        val result = FamAppEmailParser.parseEmail(
+            subject = "You received ₹60.0 in your FamX account",
+            body = html,
+            isHtml = true,
+            receivedAtMillis = 0L
+        )
+
+        assertTrue("Expected Parsed result, got $result", result is FamAppParseResult.Parsed)
+        val expense = (result as FamAppParseResult.Parsed).expense
+        assertEquals(TransactionType.INCOME, expense.type)
+        assertEquals(6_000L, expense.amountPaise)
+        assertEquals("Sample Sender", expense.title)
+        assertEquals("famapp:FMRCV0000000060", expense.externalId)
+        val ist = Instant.ofEpochMilli(expense.occurredAtMillis).atZone(ZoneId.of("Asia/Kolkata"))
+        assertEquals(2026, ist.year)
+        assertEquals(12, ist.monthValue)
+        assertEquals(16, ist.dayOfMonth)
+        assertEquals(23, ist.hour)
+        assertEquals(13, ist.minute)
+    }
+
+    @Test
     fun matchesFamAppSenderHeader() {
         assertTrue(FamAppEmailParser.isMatchingSender("FamApp <no-reply@famapp.in>"))
         assertTrue(FamAppEmailParser.isMatchingSender("NO-REPLY@FAMAPP.IN"))

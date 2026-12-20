@@ -63,6 +63,16 @@
             </LinearLayout>
         </LinearLayout>
 
+        <ImageView
+            android:id="@+id/widget_edit_presets_btn"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/widget_preset_bg"
+            android:contentDescription="Edit quick presets"
+            android:padding="9dp"
+            android:src="@drawable/ic_widget_edit" />
+
         <TextView
             android:id="@+id/widget_add_cash_btn"
             android:layout_width="wrap_content"

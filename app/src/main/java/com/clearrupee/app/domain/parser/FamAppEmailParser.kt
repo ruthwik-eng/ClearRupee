@@ -46,12 +46,12 @@ object FamAppEmailParser {
     )
 
     private val incomeAmountRegex = Regex(
-        pattern = "(?:(?:received|refund\\s+of|credited(?:\\s+with)?|added)\\s*(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)|(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+(?:has\\s+been\\s+|was\\s+)?(?:received|credited|refunded|added))",
+        pattern = "(?:(?:successfully\\s+received|received|refund\\s+of|credited(?:\\s+with)?|added)\\s*(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)|(?:₹|Rs\\.?|INR)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s+(?:has\\s+been\\s+|was\\s+)?(?:received|credited|refunded|added))",
         options = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
 
     private val incomeSenderRegex = Regex(
-        pattern = "\\b(?:received|credited|refunded|refund)\\b.{0,80}?\\bfrom\\s+(.+?)(?=\\s+(?:at\\s+\\d{1,2}:\\d{2}|on\\s+\\d{1,2}\\s+[A-Za-z]+)|\\s*(?:Transaction\\s*ID\\s*:|Updated\\s*Balance\\s*:|Date\\s*:|\\n\\s*\\n|$))",
+        pattern = "\\b(?:successfully\\s+received|received|credited|refunded|refund)\\b.{0,100}?\\bfrom\\s+(.+?)(?=\\s+(?:at\\s+\\d{1,2}:\\d{2}|on\\s+\\d{1,2}\\s+[A-Za-z]+|in\\s+your\\s+)|\\s*(?:Transaction\\s*ID\\s*:|Updated\\s*Balance\\s*:|Date\\s*:|\\n\\s*\\n|$))",
         options = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
 
@@ -125,7 +125,8 @@ object FamAppEmailParser {
             return parseDebit(combinedSubject, coreBody, receivedAtMillis, messageId)
         }
 
-        val incomeMatch = incomeAmountRegex.find(combinedSubject) ?: incomeAmountRegex.find(coreBody)
+        // Prefer body match over subject match so "You have successfully received ₹60.0 from ..." is extracted fully
+        val incomeMatch = incomeAmountRegex.find(coreBody) ?: incomeAmountRegex.find(combinedSubject)
         if (incomeMatch != null) {
             val amountStr = incomeMatch.groupValues[1].ifBlank { incomeMatch.groupValues[2] }
             return parseIncome(combinedSubject, coreBody, amountStr, receivedAtMillis, messageId)

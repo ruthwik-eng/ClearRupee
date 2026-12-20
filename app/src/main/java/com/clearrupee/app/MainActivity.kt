@@ -29,6 +29,7 @@ sealed interface IncomingAction {
     data class SharedText(val text: String) : IncomingAction
     data object AddCash : IncomingAction
     data object AddIncome : IncomingAction
+    data object EditPresets : IncomingAction
 }
 
 class MainActivity : FragmentActivity() {
@@ -171,6 +172,7 @@ class MainActivity : FragmentActivity() {
                         ?.let { IncomingAction.SharedText(it) }
                     "add-cash" -> IncomingAction.AddCash
                     "add-income" -> IncomingAction.AddIncome
+                    "edit-presets" -> IncomingAction.EditPresets
                     else -> null
                 }
             }

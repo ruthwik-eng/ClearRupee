@@ -185,6 +185,7 @@ class ImapEmailFetcher {
 
         val preferredPlain = plainCandidates.firstOrNull {
             it.contains("successfully paid", ignoreCase = true) ||
+                it.contains("successfully received", ignoreCase = true) ||
                 it.contains("transaction id", ignoreCase = true)
         }
         if (preferredPlain != null) {
@@ -193,6 +194,7 @@ class ImapEmailFetcher {
 
         val preferredHtml = htmlCandidates.firstOrNull {
             it.contains("successfully paid", ignoreCase = true) ||
+                it.contains("successfully received", ignoreCase = true) ||
                 it.contains("transaction id", ignoreCase = true)
         }
         if (preferredHtml != null) {
@@ -235,6 +237,6 @@ class ImapEmailFetcher {
     }
 
     private companion object {
-        const val DEFAULT_MAX_MESSAGES = 60
+        const val DEFAULT_MAX_MESSAGES = 100
     }
 }

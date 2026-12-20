@@ -5,6 +5,8 @@ import com.clearrupee.app.domain.parser.FamAppEmailParser
 import com.clearrupee.app.domain.parser.FamAppParseResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.util.Date
 import java.util.Properties
@@ -25,12 +27,16 @@ import javax.mail.search.ReceivedDateTerm
 sealed interface EmailFetchResult {
     data class Success(
         val scannedCount: Int,
-        val parsedExpenses: List<Expense>,
+        val importedCount: Int,
+        val duplicateCount: Int,
         val skippedCount: Int
     ) : EmailFetchResult
 
     data class AuthError(val message: String) : EmailFetchResult
-    data class NetworkError(val message: String) : EmailFetchResult
+    data class NetworkError(
+        val message: String,
+        val importedCount: Int = 0
+    ) : EmailFetchResult
 }
 
 private data class ExtractedBody(
@@ -41,6 +47,10 @@ private data class ExtractedBody(
 /**
  * Read-only IMAPS client that searches INBOX strictly for the configured FamApp sender
  * without deleting, moving, or marking any messages as read.
+ *
+ * Scans newest-first, prefers lightweight text/plain parts before downloading HTML,
+ * and saves each parsed transaction immediately via [onExpenseParsed] so slow networks
+ * never lose partial progress.
  */
 class ImapEmailFetcher {
 
@@ -48,10 +58,14 @@ class ImapEmailFetcher {
         credentials: EmailCredentials,
         sinceMillis: Long,
         maxMessages: Int = DEFAULT_MAX_MESSAGES,
-        onProgress: (String) -> Unit = {}
+        onProgress: (String) -> Unit = {},
+        onExpenseParsed: suspend (Expense) -> Boolean = { true }
     ): EmailFetchResult = withContext(Dispatchers.IO) {
         var store: Store? = null
         var inbox: Folder? = null
+        var imported = 0
+        var duplicates = 0
+        var skipped = 0
 
         try {
             onProgress("Connecting to Gmail IMAP...")
@@ -61,9 +75,9 @@ class ImapEmailFetcher {
                 put("mail.imaps.port", credentials.imapPort.toString())
                 put("mail.imaps.ssl.enable", "true")
                 put("mail.imaps.ssl.checkserveridentity", "true")
-                put("mail.imaps.connectiontimeout", "12000")
-                put("mail.imaps.timeout", "15000")
-                put("mail.imaps.writetimeout", "12000")
+                put("mail.imaps.connectiontimeout", "15000")
+                put("mail.imaps.timeout", "25000")
+                put("mail.imaps.writetimeout", "15000")
             }
 
             val session = Session.getInstance(props)
@@ -84,16 +98,17 @@ class ImapEmailFetcher {
                 ReceivedDateTerm(ComparisonTerm.GE, Date(sinceMillis))
             )
             val matches = inbox.search(searchTerm) ?: emptyArray()
-            val recentMatches = if (matches.size > maxMessages) {
+            val recentMatches = (if (matches.size > maxMessages) {
                 matches.copyOfRange(matches.size - maxMessages, matches.size)
             } else {
                 matches
-            }
+            }).reversed()
 
             if (recentMatches.isEmpty()) {
                 return@withContext EmailFetchResult.Success(
                     scannedCount = 0,
-                    parsedExpenses = emptyList(),
+                    importedCount = 0,
+                    duplicateCount = 0,
                     skippedCount = 0
                 )
             }
@@ -104,13 +119,14 @@ class ImapEmailFetcher {
                 add(FetchProfile.Item.CONTENT_INFO)
                 add("Message-ID")
             }
-            inbox.fetch(recentMatches, profile)
+            inbox.fetch(recentMatches.toTypedArray(), profile)
 
-            val parsed = mutableListOf<Expense>()
-            var skipped = 0
-
+            val total = recentMatches.size
             for ((idx, message) in recentMatches.withIndex()) {
-                onProgress("Reading receipt ${idx + 1} of ${recentMatches.size}...")
+                currentCoroutineContext().ensureActive()
+                val progressSuffix = if (imported > 0) " ($imported new)" else ""
+                onProgress("Checking ${idx + 1}/$total$progressSuffix...")
+
                 val fromHeader = message.from?.joinToString(", ") { it.toString() }.orEmpty()
                 if (!FamAppEmailParser.isMatchingSender(fromHeader, credentials.senderFilter)) {
                     skipped++
@@ -131,7 +147,7 @@ class ImapEmailFetcher {
                 val messageId = message.getHeader("Message-ID")?.firstOrNull()
                 val receivedAt = (message.receivedDate ?: message.sentDate)?.time
                     ?: System.currentTimeMillis()
-                val body = extractBestBody(message)
+                val body = extractBestBodyFast(message)
                 if (body == null) {
                     skipped++
                     continue
@@ -146,14 +162,21 @@ class ImapEmailFetcher {
                         messageId = messageId
                     )
                 ) {
-                    is FamAppParseResult.Parsed -> parsed.add(result.expense)
+                    is FamAppParseResult.Parsed -> {
+                        if (onExpenseParsed(result.expense)) {
+                            imported++
+                        } else {
+                            duplicates++
+                        }
+                    }
                     is FamAppParseResult.Skipped -> skipped++
                 }
             }
 
             EmailFetchResult.Success(
-                scannedCount = recentMatches.size,
-                parsedExpenses = parsed,
+                scannedCount = total,
+                importedCount = imported,
+                duplicateCount = duplicates,
                 skippedCount = skipped
             )
         } catch (cancel: CancellationException) {
@@ -164,13 +187,15 @@ class ImapEmailFetcher {
             )
         } catch (msg: MessagingException) {
             EmailFetchResult.NetworkError(
-                msg.localizedMessage?.takeIf { it.isNotBlank() }
-                    ?: "Could not connect to Gmail IMAP."
+                message = msg.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Could not connect to Gmail IMAP.",
+                importedCount = imported
             )
         } catch (e: Exception) {
             EmailFetchResult.NetworkError(
-                e.localizedMessage?.takeIf { it.isNotBlank() }
-                    ?: "Email sync failed."
+                message = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Email sync failed.",
+                importedCount = imported
             )
         } finally {
             runCatching { inbox?.close(false) }
@@ -178,63 +203,80 @@ class ImapEmailFetcher {
         }
     }
 
-    private fun extractBestBody(part: Part): ExtractedBody? {
-        val plainCandidates = mutableListOf<String>()
-        val htmlCandidates = mutableListOf<String>()
-        collectBodyParts(part, plainCandidates, htmlCandidates)
+    /**
+     * Reads text/plain first and returns immediately if it contains transaction markers,
+     * avoiding downloading large HTML bodies over slow mobile connections.
+     */
+    private fun extractBestBodyFast(part: Part): ExtractedBody? {
+        if (Part.ATTACHMENT.equals(part.disposition, ignoreCase = true)) return null
 
-        val preferredPlain = plainCandidates.firstOrNull {
-            it.contains("successfully paid", ignoreCase = true) ||
-                it.contains("successfully received", ignoreCase = true) ||
-                it.contains("transaction id", ignoreCase = true)
+        if (part.isMimeType("text/plain")) {
+            val text = runCatching { part.content as? String }.getOrNull()
+            return if (!text.isNullOrBlank()) ExtractedBody(text, isHtml = false) else null
         }
-        if (preferredPlain != null) {
-            return ExtractedBody(content = preferredPlain, isHtml = false)
-        }
-
-        val preferredHtml = htmlCandidates.firstOrNull {
-            it.contains("successfully paid", ignoreCase = true) ||
-                it.contains("successfully received", ignoreCase = true) ||
-                it.contains("transaction id", ignoreCase = true)
-        }
-        if (preferredHtml != null) {
-            return ExtractedBody(content = preferredHtml, isHtml = true)
+        if (part.isMimeType("text/html")) {
+            val html = runCatching { part.content as? String }.getOrNull()
+            return if (!html.isNullOrBlank()) ExtractedBody(html, isHtml = true) else null
         }
 
-        if (htmlCandidates.isNotEmpty()) {
-            return ExtractedBody(content = htmlCandidates.joinToString("\n"), isHtml = true)
-        }
-        if (plainCandidates.isNotEmpty()) {
-            return ExtractedBody(content = plainCandidates.joinToString("\n"), isHtml = false)
-        }
-        return null
-    }
+        val multipart = runCatching { part.content as? Multipart }.getOrNull() ?: return null
+        var fallbackPlain: ExtractedBody? = null
+        var fallbackHtml: ExtractedBody? = null
 
-    private fun collectBodyParts(
-        part: Part,
-        plainCandidates: MutableList<String>,
-        htmlCandidates: MutableList<String>
-    ) {
-        if (Part.ATTACHMENT.equals(part.disposition, ignoreCase = true)) return
-
-        val content = runCatching { part.content }.getOrNull() ?: return
-        when {
-            part.isMimeType("text/plain") && content is String -> {
-                plainCandidates.add(content)
-            }
-            part.isMimeType("text/html") && content is String -> {
-                htmlCandidates.add(content)
-            }
-            content is Multipart -> {
-                for (i in 0 until content.count) {
-                    collectBodyParts(content.getBodyPart(i), plainCandidates, htmlCandidates)
+        // Pass 1: inspect text/plain parts first (tiny payload vs styled HTML)
+        for (i in 0 until multipart.count) {
+            val bp = multipart.getBodyPart(i)
+            if (Part.ATTACHMENT.equals(bp.disposition, ignoreCase = true)) continue
+            if (bp.isMimeType("text/plain")) {
+                val text = runCatching { bp.content as? String }.getOrNull().orEmpty()
+                if (hasTransactionHint(text)) {
+                    return ExtractedBody(text, isHtml = false)
+                }
+                if (fallbackPlain == null && text.isNotBlank()) {
+                    fallbackPlain = ExtractedBody(text, isHtml = false)
                 }
             }
-            part.isMimeType("multipart/*") && content is Message -> {
-                collectBodyParts(content, plainCandidates, htmlCandidates)
+        }
+
+        // Pass 2: check nested multiparts
+        for (i in 0 until multipart.count) {
+            val bp = multipart.getBodyPart(i)
+            if (Part.ATTACHMENT.equals(bp.disposition, ignoreCase = true)) continue
+            if (bp.isMimeType("multipart/*")) {
+                val nested = extractBestBodyFast(bp)
+                if (nested != null && hasTransactionHint(nested.content)) {
+                    return nested
+                }
+                if (nested != null && !nested.isHtml && fallbackPlain == null) {
+                    fallbackPlain = nested
+                } else if (nested != null && nested.isHtml && fallbackHtml == null) {
+                    fallbackHtml = nested
+                }
             }
         }
+
+        // Pass 3: fall back to text/html only when plain text wasn't enough
+        for (i in 0 until multipart.count) {
+            val bp = multipart.getBodyPart(i)
+            if (Part.ATTACHMENT.equals(bp.disposition, ignoreCase = true)) continue
+            if (bp.isMimeType("text/html")) {
+                val html = runCatching { bp.content as? String }.getOrNull().orEmpty()
+                if (hasTransactionHint(html)) {
+                    return ExtractedBody(html, isHtml = true)
+                }
+                if (fallbackHtml == null && html.isNotBlank()) {
+                    fallbackHtml = ExtractedBody(html, isHtml = true)
+                }
+            }
+        }
+
+        return fallbackHtml ?: fallbackPlain
     }
+
+    private fun hasTransactionHint(text: String): Boolean =
+        text.contains("successfully paid", ignoreCase = true) ||
+            text.contains("successfully received", ignoreCase = true) ||
+            text.contains("transaction id", ignoreCase = true)
 
     private companion object {
         const val DEFAULT_MAX_MESSAGES = 100

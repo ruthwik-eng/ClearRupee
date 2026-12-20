@@ -24,7 +24,7 @@ sealed interface EmailSyncOutcome {
 
 /**
  * Coordinates reading encrypted credentials, fetching FamApp receipts read-only over IMAP,
- * deduplicating inserts into Room, and persisting the latest sync status.
+ * streaming deduplicated inserts into Room as each email is read, and persisting sync status.
  */
 class EmailSyncRunner(
     private val credentialStore: EmailCredentialStore,
@@ -48,45 +48,49 @@ class EmailSyncRunner(
         val now = System.currentTimeMillis()
         val lookbackMillis = TimeUnit.DAYS.toMillis(prefs.emailLookbackDays.coerceIn(1, 365).toLong())
         val sinceMillis = if (!forceFullLookback && prefs.emailLastSyncMillis > 0L) {
-            // 2-day overlap buffer prevents missing emails delayed across timezone/day boundaries;
-            // Room unique index on externalId prevents any duplicate inserts.
             (prefs.emailLastSyncMillis - OVERLAP_MILLIS).coerceAtLeast(now - lookbackMillis)
         } else {
             now - lookbackMillis
         }
 
+        var partialImported = 0
         val fetchResult = withTimeoutOrNull(SYNC_TIMEOUT_MILLIS) {
-            fetcher.fetchExpensesSince(credentials, sinceMillis, onProgress = onProgress)
+            fetcher.fetchExpensesSince(
+                credentials = credentials,
+                sinceMillis = sinceMillis,
+                onProgress = onProgress,
+                onExpenseParsed = { expense ->
+                    val inserted = expenseRepository.insertIfAbsent(expense)
+                    if (inserted) {
+                        partialImported++
+                        onDataImported()
+                    }
+                    inserted
+                }
+            )
         } ?: run {
-            val msg = "Sync timed out. Check your internet connection and tap Sync Now to retry."
+            val msg = if (partialImported > 0) {
+                "Imported $partialImported new before timeout — tap Sync Now to continue."
+            } else {
+                "Sync timed out. Check your internet connection and tap Sync Now to retry."
+            }
             preferencesRepository.updateEmailSyncStatus(millis = null, status = msg)
             return@withLock EmailSyncOutcome.TransientFailure(msg)
         }
 
         when (fetchResult) {
             is EmailFetchResult.Success -> {
-                var imported = 0
-                var duplicates = 0
-                for (expense in fetchResult.parsedExpenses) {
-                    if (expenseRepository.insertIfAbsent(expense)) {
-                        imported++
-                    } else {
-                        duplicates++
-                    }
-                }
                 val summary = when {
-                    imported > 0 -> "Imported $imported new (${fetchResult.scannedCount} checked, $duplicates existing)"
+                    fetchResult.importedCount > 0 ->
+                        "Imported ${fetchResult.importedCount} new (${fetchResult.scannedCount} checked, ${fetchResult.duplicateCount} existing)"
                     fetchResult.scannedCount == 0 -> "No FamApp emails found in range"
-                    else -> "Up to date (${fetchResult.scannedCount} checked, $duplicates existing)"
+                    else -> "Up to date (${fetchResult.scannedCount} checked, ${fetchResult.duplicateCount} existing)"
                 }
                 preferencesRepository.updateEmailSyncStatus(millis = now, status = summary)
-                if (imported > 0) {
-                    onDataImported()
-                }
                 EmailSyncOutcome.Synced(
                     scannedCount = fetchResult.scannedCount,
-                    importedCount = imported,
-                    duplicateCount = duplicates,
+                    importedCount = fetchResult.importedCount,
+                    duplicateCount = fetchResult.duplicateCount,
                     skippedCount = fetchResult.skippedCount,
                     summary = summary
                 )
@@ -98,14 +102,19 @@ class EmailSyncRunner(
             }
 
             is EmailFetchResult.NetworkError -> {
-                preferencesRepository.updateEmailSyncStatus(millis = null, status = fetchResult.message)
-                EmailSyncOutcome.TransientFailure(fetchResult.message)
+                val msg = if (fetchResult.importedCount > 0) {
+                    "Imported ${fetchResult.importedCount} new before error: ${fetchResult.message}"
+                } else {
+                    fetchResult.message
+                }
+                preferencesRepository.updateEmailSyncStatus(millis = null, status = msg)
+                EmailSyncOutcome.TransientFailure(msg)
             }
         }
     }
 
     private companion object {
         val OVERLAP_MILLIS: Long = TimeUnit.DAYS.toMillis(2)
-        const val SYNC_TIMEOUT_MILLIS: Long = 45_000L
+        const val SYNC_TIMEOUT_MILLIS: Long = 120_000L
     }
 }

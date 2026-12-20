@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.clearrupee.app.BuildConfig
 import com.clearrupee.app.domain.model.BudgetKeys
+import com.clearrupee.app.domain.model.BudgetValidator
 import com.clearrupee.app.domain.model.ExpenseCategory
 import com.clearrupee.app.domain.model.ThemeMode
 import com.clearrupee.app.domain.model.UserPreferences
@@ -100,6 +101,7 @@ fun SettingsScreen(
     val isDark = LocalClearRupeeColors.current.isDark
     var editingBudgetTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var budgetAmountInput by remember { mutableStateOf("") }
+    var budgetError by remember { mutableStateOf<String?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
 
     var showEmailDialog by remember { mutableStateOf(false) }
@@ -407,6 +409,7 @@ fun SettingsScreen(
             SettingsSection(title = "Monthly Budgets (INR)") {
                 Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                     val overallLimit = budgets[BudgetKeys.OVERALL] ?: 0L
+                    val allocatedSum = BudgetValidator.sumCategoryBudgets(budgets)
                     BudgetEditRow(
                         label = "Overall Monthly Budget",
                         limitPaise = overallLimit,
@@ -415,8 +418,23 @@ fun SettingsScreen(
                         onClick = {
                             editingBudgetTarget = BudgetKeys.OVERALL to "Overall Monthly Budget"
                             budgetAmountInput = if (overallLimit > 0L) (overallLimit / 100L).toString() else ""
+                            budgetError = null
                         }
                     )
+                    if (overallLimit > 0L && allocatedSum > 0L) {
+                        val unallocated = overallLimit - allocatedSum
+                        val summaryText = if (unallocated >= 0L) {
+                            "Allocated ${InrFormatter.formatPaise(allocatedSum)} of ${InrFormatter.formatPaise(overallLimit)} • ${InrFormatter.formatPaise(unallocated)} unallocated"
+                        } else {
+                            "Over-allocated by ${InrFormatter.formatPaise(-unallocated)} (${InrFormatter.formatPaise(allocatedSum)} / ${InrFormatter.formatPaise(overallLimit)})"
+                        }
+                        Text(
+                            text = summaryText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (unallocated >= 0L) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(bottom = 10.dp)
+                        )
+                    }
 
                     ExpenseCategory.entries.forEach { cat ->
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
@@ -429,6 +447,7 @@ fun SettingsScreen(
                             onClick = {
                                 editingBudgetTarget = cat.name to "${cat.label} Budget"
                                 budgetAmountInput = if (cap > 0L) (cap / 100L).toString() else ""
+                                budgetError = null
                             }
                         )
                     }
@@ -476,20 +495,36 @@ fun SettingsScreen(
     // Budget Edit Dialog
     editingBudgetTarget?.let { (key, label) ->
         AlertDialog(
-            onDismissRequest = { editingBudgetTarget = null },
+            onDismissRequest = {
+                budgetError = null
+                editingBudgetTarget = null
+            },
             title = { Text(label) },
             text = {
-                OutlinedTextField(
-                    value = budgetAmountInput,
-                    onValueChange = { budgetAmountInput = it },
-                    label = { Text("Monthly Cap (₹)") },
-                    prefix = { Text("₹ ") },
-                    placeholder = { Text("0 to clear cap") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = budgetAmountInput,
+                        onValueChange = {
+                            budgetAmountInput = it
+                            budgetError = null
+                        },
+                        label = { Text("Monthly Cap (₹)") },
+                        prefix = { Text("₹ ") },
+                        placeholder = { Text("0 to clear cap") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        isError = budgetError != null,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    budgetError?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
             },
             confirmButton = {
                 Button(
@@ -498,9 +533,24 @@ fun SettingsScreen(
                         val paise = if (trimmed.isEmpty() || trimmed == "0") {
                             0L
                         } else {
-                            InrFormatter.parseRupeesToPaise(trimmed) ?: 0L
+                            InrFormatter.parseRupeesToPaise(trimmed)
+                        }
+                        if (paise == null) {
+                            budgetError = "Enter a valid amount (or 0 to clear)."
+                            return@Button
+                        }
+                        val validationError = BudgetValidator.validateBudgetUpdate(
+                            targetKey = key,
+                            newLimitPaise = paise,
+                            currentBudgets = budgets,
+                            formatPaise = { InrFormatter.formatPaise(it) }
+                        )
+                        if (validationError != null) {
+                            budgetError = validationError
+                            return@Button
                         }
                         onSaveBudget(key, paise)
+                        budgetError = null
                         editingBudgetTarget = null
                     },
                     shape = RoundedCornerShape(12.dp)
@@ -509,7 +559,12 @@ fun SettingsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { editingBudgetTarget = null }) {
+                TextButton(
+                    onClick = {
+                        budgetError = null
+                        editingBudgetTarget = null
+                    }
+                ) {
                     Text("Cancel")
                 }
             }

@@ -25,6 +25,9 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE monthKey = :monthKey ORDER BY occurredAtMillis DESC, id DESC")
     suspend fun getByMonthOnce(monthKey: String): List<ExpenseEntity>
 
+    @Query("SELECT * FROM expenses WHERE occurredAtMillis >= :startMillis AND occurredAtMillis < :endExclusiveMillis ORDER BY occurredAtMillis DESC, id DESC")
+    suspend fun getByDateRangeOnce(startMillis: Long, endExclusiveMillis: Long): List<ExpenseEntity>
+
     @Query("SELECT COUNT(*) FROM expenses")
     suspend fun countAll(): Int
 

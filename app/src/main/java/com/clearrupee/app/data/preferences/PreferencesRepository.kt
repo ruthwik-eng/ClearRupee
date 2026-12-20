@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.clearrupee.app.domain.model.QuickPreset
 import com.clearrupee.app.domain.model.ThemeMode
 import com.clearrupee.app.domain.model.UserPreferences
+import com.clearrupee.app.domain.util.BillingCycle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -29,6 +30,7 @@ class PreferencesRepository(private val context: Context) {
         val EMAIL_LAST_SYNC_STATUS = stringPreferencesKey("email_last_sync_status")
         val EMAIL_LOOKBACK_DAYS = intPreferencesKey("email_lookback_days")
         val QUICK_PRESETS_JSON = stringPreferencesKey("quick_presets_json")
+        val CYCLE_START_DAY = intPreferencesKey("cycle_start_day")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -41,7 +43,8 @@ class PreferencesRepository(private val context: Context) {
             emailLastSyncMillis = prefs[Keys.EMAIL_LAST_SYNC_MILLIS] ?: 0L,
             emailLastSyncStatus = prefs[Keys.EMAIL_LAST_SYNC_STATUS] ?: "",
             emailLookbackDays = prefs[Keys.EMAIL_LOOKBACK_DAYS] ?: 30,
-            quickPresets = QuickPreset.decodeList(prefs[Keys.QUICK_PRESETS_JSON])
+            quickPresets = QuickPreset.decodeList(prefs[Keys.QUICK_PRESETS_JSON]),
+            cycleStartDay = BillingCycle.normalizeStartDay(prefs[Keys.CYCLE_START_DAY] ?: 1)
         )
     }
 
@@ -89,6 +92,12 @@ class PreferencesRepository(private val context: Context) {
     suspend fun saveQuickPresets(presets: List<QuickPreset>) {
         context.dataStore.edit {
             it[Keys.QUICK_PRESETS_JSON] = QuickPreset.encodeList(presets)
+        }
+    }
+
+    suspend fun setCycleStartDay(day: Int) {
+        context.dataStore.edit {
+            it[Keys.CYCLE_START_DAY] = BillingCycle.normalizeStartDay(day)
         }
     }
 }

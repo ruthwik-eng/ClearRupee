@@ -24,6 +24,7 @@ import com.clearrupee.app.ui.state.LockViewModel
 import com.clearrupee.app.ui.state.SettingsViewModel
 import com.clearrupee.app.ui.theme.ClearRupeeTheme
 import com.clearrupee.app.widget.ClearRupeeWidgetProvider
+import kotlinx.coroutines.flow.map
 
 sealed interface IncomingAction {
     data class SharedText(val text: String) : IncomingAction
@@ -41,6 +42,7 @@ class MainActivity : FragmentActivity() {
             expenseRepository = app.expenseRepository,
             budgetRepository = app.budgetRepository,
             smsParser = app.smsParser,
+            cycleStartDayFlow = app.preferencesRepository.preferencesFlow.map { it.cycleStartDay },
             onLedgerChanged = { ClearRupeeWidgetProvider.refreshAll(app) }
         )
     }

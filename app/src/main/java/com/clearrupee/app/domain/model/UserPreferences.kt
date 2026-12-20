@@ -9,5 +9,6 @@ data class UserPreferences(
     val emailLastSyncMillis: Long = 0L,
     val emailLastSyncStatus: String = "",
     val emailLookbackDays: Int = 30,
-    val quickPresets: List<QuickPreset> = QuickPreset.DEFAULTS
+    val quickPresets: List<QuickPreset> = QuickPreset.DEFAULTS,
+    val cycleStartDay: Int = 1
 )

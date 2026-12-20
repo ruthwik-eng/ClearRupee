@@ -15,6 +15,7 @@ import com.clearrupee.app.MainActivity
 import com.clearrupee.app.R
 import com.clearrupee.app.domain.model.QuickPreset
 import com.clearrupee.app.domain.model.TransactionType
+import com.clearrupee.app.domain.util.BillingCycle
 import com.clearrupee.app.domain.util.InrFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -119,16 +120,18 @@ class ClearRupeeWidgetProvider : AppWidgetProvider() {
         ) {
             if (appWidgetIds.isEmpty()) return
             val app = context as ClearRupeeApp
-            val monthKey = InrFormatter.currentMonthKey()
-            val monthLabel = InrFormatter.formatMonthDisplay(monthKey)
-            val monthItems = app.database.expenseDao().getByMonthOnce(monthKey).map { it.toDomain() }
+            val prefs = app.preferencesRepository.preferencesFlow.first()
+            val cycleKey = BillingCycle.currentCycleKey(prefs.cycleStartDay)
+            val range = BillingCycle.rangeForKey(cycleKey, prefs.cycleStartDay)
+            val monthItems = app.database.expenseDao()
+                .getByDateRangeOnce(range.startMillis, range.endExclusiveMillis)
+                .map { it.toDomain() }
             val spentPaise = monthItems
                 .filter { it.type == TransactionType.EXPENSE }
                 .sumOf { it.amountPaise }
             val receivedPaise = monthItems
                 .filter { it.type == TransactionType.INCOME }
                 .sumOf { it.amountPaise }
-            val prefs = app.preferencesRepository.preferencesFlow.first()
             val hide = prefs.hideBalances
             val presets: List<QuickPreset> = prefs.quickPresets.take(4)
 
@@ -161,7 +164,7 @@ class ClearRupeeWidgetProvider : AppWidgetProvider() {
 
             for (widgetId in appWidgetIds) {
                 val views = RemoteViews(context.packageName, R.layout.widget_clearrupee).apply {
-                    setTextViewText(R.id.widget_month_label, "ClearRupee • $monthLabel")
+                    setTextViewText(R.id.widget_month_label, "ClearRupee • ${range.label}")
                     setTextViewText(
                         R.id.widget_spent_amount,
                         InrFormatter.formatPaise(spentPaise, masked = hide)

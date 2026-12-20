@@ -2,6 +2,11 @@ package com.clearrupee.app.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -101,6 +106,7 @@ fun ClearRupeeRoot(
 
     val overviewState by expenseViewModel.overviewState.collectAsStateWithLifecycle()
     val historyState by expenseViewModel.historyState.collectAsStateWithLifecycle()
+    val searchQuery by expenseViewModel.searchQuery.collectAsStateWithLifecycle()
     val budgets by expenseViewModel.resolvedBudgets.collectAsStateWithLifecycle()
     val preferences by settingsViewModel.preferences.collectAsStateWithLifecycle()
     val emailUiState by settingsViewModel.emailUiState.collectAsStateWithLifecycle()
@@ -231,18 +237,6 @@ fun ClearRupeeRoot(
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.padding(
-                    start = 16.dp,
-                    end = 16.dp,
-                    bottom = 12.dp
-                )
-            ) { data ->
-                ModernToastSnackbar(data = data)
-            }
-        },
         bottomBar = {
             if (!isExpandedScreen) {
                 Column {
@@ -271,7 +265,11 @@ fun ClearRupeeRoot(
             }
         },
         floatingActionButton = {
-            if (currentTab != MainDestination.SETTINGS) {
+            AnimatedVisibility(
+                visible = currentTab != MainDestination.SETTINGS && snackbarHostState.currentSnackbarData == null,
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut() + scaleOut()
+            ) {
                 FloatingActionButton(
                     onClick = {
                         editingExpense = null
@@ -292,115 +290,130 @@ fun ClearRupeeRoot(
             }
         }
     ) { innerPadding ->
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (isExpandedScreen) {
-                NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                    MainDestination.entries.forEach { dest ->
-                        val isSelected = currentTab == dest
-                        NavigationRailItem(
-                            selected = isSelected,
-                            onClick = { currentTab = dest },
-                            icon = {
-                                Icon(
-                                    imageVector = if (isSelected) dest.selectedIcon else dest.icon,
-                                    contentDescription = dest.label
-                                )
+            Row(
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (isExpandedScreen) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                        MainDestination.entries.forEach { dest ->
+                            val isSelected = currentTab == dest
+                            NavigationRailItem(
+                                selected = isSelected,
+                                onClick = { currentTab = dest },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (isSelected) dest.selectedIcon else dest.icon,
+                                        contentDescription = dest.label
+                                    )
+                                },
+                                label = { Text(dest.label) },
+                                colors = railItemColors
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    when (currentTab) {
+                        MainDestination.OVERVIEW -> OverviewScreen(
+                            state = overviewState,
+                            quickPresets = preferences.quickPresets,
+                            hideBalances = preferences.hideBalances,
+                            showPresetsDialogRequest = openPresetsDialog,
+                            onPresetsDialogRequestConsumed = { openPresetsDialog = false },
+                            onPreviousMonth = expenseViewModel::previousMonth,
+                            onNextMonth = expenseViewModel::nextMonth,
+                            onToggleHideBalances = settingsViewModel::toggleHideBalances,
+                            onCycleTheme = settingsViewModel::cycleThemeQuick,
+                            onAddExpenseClick = {
+                                editingExpense = null
+                                activeSharedSms = null
+                                sheetInitialType = TransactionType.EXPENSE
+                                sheetInitialPayment = null
+                                showAddEditSheet = true
                             },
-                            label = { Text(dest.label) },
-                            colors = railItemColors
+                            onQuickPresetClick = expenseViewModel::quickAddPreset,
+                            onAddQuickPreset = settingsViewModel::addQuickPreset,
+                            onRemoveQuickPreset = settingsViewModel::removeQuickPreset,
+                            onViewReceived = {
+                                expenseViewModel.selectTypeFilter(TransactionType.INCOME)
+                                currentTab = MainDestination.HISTORY
+                            },
+                            onTryDemoMode = expenseViewModel::loadDemoData,
+                            onExpenseClick = { expense ->
+                                editingExpense = expense
+                                activeSharedSms = null
+                                sheetInitialType = expense.type
+                                sheetInitialPayment = expense.paymentMethod
+                                showAddEditSheet = true
+                            },
+                            onViewAllHistory = {
+                                expenseViewModel.selectTypeFilter(null)
+                                currentTab = MainDestination.HISTORY
+                            },
+                            onManageBudgets = { currentTab = MainDestination.SETTINGS }
+                        )
+
+                        MainDestination.HISTORY -> HistoryScreen(
+                            state = historyState,
+                            searchQuery = searchQuery,
+                            hideBalances = preferences.hideBalances,
+                            onToggleHideBalances = settingsViewModel::toggleHideBalances,
+                            onCycleTheme = settingsViewModel::cycleThemeQuick,
+                            onSearchChange = expenseViewModel::updateSearchQuery,
+                            onTypeSelect = expenseViewModel::selectTypeFilter,
+                            onCategorySelect = expenseViewModel::selectCategoryFilter,
+                            onSortSelect = expenseViewModel::setSortOrder,
+                            onClearFilters = expenseViewModel::clearHistoryFilters,
+                            onExpenseClick = { expense ->
+                                editingExpense = expense
+                                activeSharedSms = null
+                                sheetInitialType = expense.type
+                                sheetInitialPayment = expense.paymentMethod
+                                showAddEditSheet = true
+                            }
+                        )
+
+                        MainDestination.SETTINGS -> SettingsScreen(
+                            budgets = budgets,
+                            preferences = preferences,
+                            emailUiState = emailUiState,
+                            biometricAvailability = biometricAvailability,
+                            onSaveBudget = expenseViewModel::saveBudget,
+                            onCycleStartDayChange = settingsViewModel::setCycleStartDay,
+                            onSaveEmailConfig = settingsViewModel::saveEmailConfig,
+                            onToggleEmailSync = settingsViewModel::setEmailSyncEnabled,
+                            onSyncEmailNow = { settingsViewModel.syncEmailNow(forceFullLookback = true) },
+                            onDisconnectEmail = settingsViewModel::disconnectEmail,
+                            onThemeModeChange = settingsViewModel::setThemeMode,
+                            onBiometricToggle = { enabled ->
+                                settingsViewModel.setBiometricLockEnabled(enabled)
+                                onBiometricPreferenceChanged(enabled)
+                            },
+                            onGracePeriodChange = settingsViewModel::setLockGraceSeconds,
+                            onHideBalancesChange = settingsViewModel::setHideBalances,
+                            onExportCsvClick = {
+                                val defaultName = "clearrupee-expenses-${InrFormatter.currentMonthKey()}.csv"
+                                createCsvLauncher.launch(defaultName)
+                            },
+                            onClearAllData = expenseViewModel::clearAllData
                         )
                     }
                 }
             }
 
-            Box(modifier = Modifier.weight(1f)) {
-                when (currentTab) {
-                    MainDestination.OVERVIEW -> OverviewScreen(
-                        state = overviewState,
-                        quickPresets = preferences.quickPresets,
-                        hideBalances = preferences.hideBalances,
-                        showPresetsDialogRequest = openPresetsDialog,
-                        onPresetsDialogRequestConsumed = { openPresetsDialog = false },
-                        onPreviousMonth = expenseViewModel::previousMonth,
-                        onNextMonth = expenseViewModel::nextMonth,
-                        onToggleHideBalances = settingsViewModel::toggleHideBalances,
-                        onCycleTheme = settingsViewModel::cycleThemeQuick,
-                        onAddExpenseClick = {
-                            editingExpense = null
-                            activeSharedSms = null
-                            sheetInitialType = TransactionType.EXPENSE
-                            sheetInitialPayment = null
-                            showAddEditSheet = true
-                        },
-                        onQuickPresetClick = expenseViewModel::quickAddPreset,
-                        onAddQuickPreset = settingsViewModel::addQuickPreset,
-                        onRemoveQuickPreset = settingsViewModel::removeQuickPreset,
-                        onViewReceived = {
-                            expenseViewModel.selectTypeFilter(TransactionType.INCOME)
-                            currentTab = MainDestination.HISTORY
-                        },
-                        onTryDemoMode = expenseViewModel::loadDemoData,
-                        onExpenseClick = { expense ->
-                            editingExpense = expense
-                            activeSharedSms = null
-                            sheetInitialType = expense.type
-                            sheetInitialPayment = expense.paymentMethod
-                            showAddEditSheet = true
-                        },
-                        onViewAllHistory = {
-                            expenseViewModel.selectTypeFilter(null)
-                            currentTab = MainDestination.HISTORY
-                        },
-                        onManageBudgets = { currentTab = MainDestination.SETTINGS }
-                    )
-
-                    MainDestination.HISTORY -> HistoryScreen(
-                        state = historyState,
-                        hideBalances = preferences.hideBalances,
-                        onToggleHideBalances = settingsViewModel::toggleHideBalances,
-                        onCycleTheme = settingsViewModel::cycleThemeQuick,
-                        onSearchChange = expenseViewModel::updateSearchQuery,
-                        onTypeSelect = expenseViewModel::selectTypeFilter,
-                        onCategorySelect = expenseViewModel::selectCategoryFilter,
-                        onSortSelect = expenseViewModel::setSortOrder,
-                        onClearFilters = expenseViewModel::clearHistoryFilters,
-                        onExpenseClick = { expense ->
-                            editingExpense = expense
-                            activeSharedSms = null
-                            sheetInitialType = expense.type
-                            sheetInitialPayment = expense.paymentMethod
-                            showAddEditSheet = true
-                        }
-                    )
-
-                    MainDestination.SETTINGS -> SettingsScreen(
-                        budgets = budgets,
-                        preferences = preferences,
-                        emailUiState = emailUiState,
-                        biometricAvailability = biometricAvailability,
-                        onSaveBudget = expenseViewModel::saveBudget,
-                        onSaveEmailConfig = settingsViewModel::saveEmailConfig,
-                        onToggleEmailSync = settingsViewModel::setEmailSyncEnabled,
-                        onSyncEmailNow = { settingsViewModel.syncEmailNow(forceFullLookback = true) },
-                        onDisconnectEmail = settingsViewModel::disconnectEmail,
-                        onThemeModeChange = settingsViewModel::setThemeMode,
-                        onBiometricToggle = { enabled ->
-                            settingsViewModel.setBiometricLockEnabled(enabled)
-                            onBiometricPreferenceChanged(enabled)
-                        },
-                        onGracePeriodChange = settingsViewModel::setLockGraceSeconds,
-                        onHideBalancesChange = settingsViewModel::setHideBalances,
-                        onExportCsvClick = {
-                            val defaultName = "clearrupee-expenses-${InrFormatter.currentMonthKey()}.csv"
-                            createCsvLauncher.launch(defaultName)
-                        },
-                        onClearAllData = expenseViewModel::clearAllData
-                    )
-                }
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+            ) { data ->
+                ModernToastSnackbar(data = data)
             }
         }
     }

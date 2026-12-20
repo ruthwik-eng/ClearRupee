@@ -15,9 +15,11 @@ import com.clearrupee.app.domain.model.QuickPreset
 import com.clearrupee.app.domain.model.TransactionType
 import com.clearrupee.app.domain.parser.ParseResult
 import com.clearrupee.app.domain.parser.PaymentMessageParser
+import com.clearrupee.app.domain.util.BillingCycle
 import com.clearrupee.app.domain.util.InrFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -50,6 +53,7 @@ data class ExpenseDayGroup(
 data class OverviewUiState(
     val monthKey: String = InrFormatter.currentMonthKey(),
     val monthLabel: String = InrFormatter.formatMonthDisplay(InrFormatter.currentMonthKey()),
+    val cycleStartDay: Int = 1,
     val totalSpentPaise: Long = 0L,
     val totalReceivedPaise: Long = 0L,
     val netCashflowPaise: Long = 0L,
@@ -62,7 +66,6 @@ data class OverviewUiState(
 )
 
 data class HistoryUiState(
-    val searchQuery: String = "",
     val selectedType: TransactionType? = null,
     val selectedCategory: ExpenseCategory? = null,
     val sortOrder: ExpenseSortOrder = ExpenseSortOrder.NEWEST,
@@ -84,13 +87,18 @@ class ExpenseViewModel(
     private val expenseRepository: ExpenseRepository,
     private val budgetRepository: BudgetRepository,
     private val smsParser: PaymentMessageParser,
+    cycleStartDayFlow: Flow<Int> = flowOf(1),
     private val onLedgerChanged: () -> Unit = {}
 ) : ViewModel() {
 
     private val _selectedMonthKey = MutableStateFlow(InrFormatter.currentMonthKey())
     val selectedMonthKey: StateFlow<String> = _selectedMonthKey.asStateFlow()
 
+    private val _cycleStartDay = MutableStateFlow(1)
+
     private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
     private val _selectedTypeFilter = MutableStateFlow<TransactionType?>(null)
     private val _selectedCategoryFilter = MutableStateFlow<ExpenseCategory?>(null)
     private val _sortOrder = MutableStateFlow(ExpenseSortOrder.NEWEST)
@@ -100,10 +108,6 @@ class ExpenseViewModel(
 
     private val allExpensesFlow = expenseRepository.observeAllExpenses()
 
-    private val monthExpensesFlow = _selectedMonthKey.flatMapLatest { monthKey ->
-        expenseRepository.observeExpensesForMonth(monthKey)
-    }
-
     private val monthBudgetsFlow = _selectedMonthKey.flatMapLatest { monthKey ->
         budgetRepository.observeResolvedBudgets(monthKey)
     }
@@ -111,17 +115,36 @@ class ExpenseViewModel(
     val resolvedBudgets: StateFlow<Map<String, Long>> = monthBudgetsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
+    init {
+        viewModelScope.launch {
+            cycleStartDayFlow
+                .distinctUntilChanged()
+                .collect { rawDay ->
+                    val safeDay = BillingCycle.normalizeStartDay(rawDay)
+                    val changed = safeDay != _cycleStartDay.value
+                    _cycleStartDay.value = safeDay
+                    if (changed) {
+                        _selectedMonthKey.value = BillingCycle.currentCycleKey(safeDay)
+                    }
+                }
+        }
+    }
+
     val overviewState: StateFlow<OverviewUiState> = combine(
         _selectedMonthKey,
-        monthExpensesFlow,
-        monthBudgetsFlow,
-        allExpensesFlow
-    ) { monthKey, monthAll, budgets, allExpenses ->
-        val monthSpent = monthAll.filter { it.type == TransactionType.EXPENSE }
-        val monthIncome = monthAll.filter { it.type == TransactionType.INCOME }
-        val totalSpentPaise = monthSpent.sumOf { it.amountPaise }
-        val totalReceivedPaise = monthIncome.sumOf { it.amountPaise }
-        val byCategory = monthSpent.groupBy { it.category }
+        _cycleStartDay,
+        allExpensesFlow,
+        monthBudgetsFlow
+    ) { cycleKey, startDay, allExpenses, budgets ->
+        val range = BillingCycle.rangeForKey(cycleKey, startDay)
+        val cycleAll = allExpenses.filter {
+            it.occurredAtMillis >= range.startMillis && it.occurredAtMillis < range.endExclusiveMillis
+        }
+        val cycleSpent = cycleAll.filter { it.type == TransactionType.EXPENSE }
+        val cycleIncome = cycleAll.filter { it.type == TransactionType.INCOME }
+        val totalSpentPaise = cycleSpent.sumOf { it.amountPaise }
+        val totalReceivedPaise = cycleIncome.sumOf { it.amountPaise }
+        val byCategory = cycleSpent.groupBy { it.category }
 
         val slices = byCategory.entries
             .map { (cat, list) ->
@@ -159,16 +182,17 @@ class ExpenseViewModel(
         }.sortedByDescending { it.utilizationRatio }
 
         OverviewUiState(
-            monthKey = monthKey,
-            monthLabel = InrFormatter.formatMonthDisplay(monthKey),
+            monthKey = cycleKey,
+            monthLabel = range.label,
+            cycleStartDay = startDay,
             totalSpentPaise = totalSpentPaise,
             totalReceivedPaise = totalReceivedPaise,
             netCashflowPaise = totalReceivedPaise - totalSpentPaise,
-            transactionCount = monthAll.size,
+            transactionCount = cycleAll.size,
             slices = slices,
             overallBudget = overallBudget,
             categoryBudgets = categoryBudgets,
-            recentExpenses = monthAll.take(5),
+            recentExpenses = cycleAll.take(5),
             hasAnyExpensesEver = allExpenses.isNotEmpty()
         )
     }
@@ -238,7 +262,6 @@ class ExpenseViewModel(
         }
 
         HistoryUiState(
-            searchQuery = query,
             selectedType = typeFilter,
             selectedCategory = effectiveCategory,
             sortOrder = sortOrder,
@@ -293,7 +316,10 @@ class ExpenseViewModel(
         viewModelScope.launch {
             val isEdit = expense.id != 0L
             expenseRepository.upsertExpense(expense)
-            _selectedMonthKey.value = InrFormatter.monthKeyFromMillis(expense.occurredAtMillis)
+            _selectedMonthKey.value = BillingCycle.cycleKeyForMillis(
+                expense.occurredAtMillis,
+                _cycleStartDay.value
+            )
             onLedgerChanged()
             _events.emit(
                 UiEvent.ShowMessage(if (isEdit) "Updated \"${expense.title}\"" else "Saved \"${expense.title}\"")
@@ -306,7 +332,10 @@ class ExpenseViewModel(
             val draft = preset.toExpense()
             val id = expenseRepository.upsertExpense(draft)
             val saved = draft.copy(id = id)
-            _selectedMonthKey.value = saved.monthKey
+            _selectedMonthKey.value = BillingCycle.cycleKeyForMillis(
+                saved.occurredAtMillis,
+                _cycleStartDay.value
+            )
             onLedgerChanged()
             _events.emit(UiEvent.ShowUndoAdd(saved))
         }
@@ -347,7 +376,7 @@ class ExpenseViewModel(
         viewModelScope.launch {
             val targetMonth = InrFormatter.currentMonthKey()
             expenseRepository.seedDemoData(targetMonth)
-            _selectedMonthKey.value = targetMonth
+            _selectedMonthKey.value = BillingCycle.currentCycleKey(_cycleStartDay.value)
             onLedgerChanged()
             _events.emit(UiEvent.ShowMessage("Loaded sample INR transactions & budgets"))
         }
@@ -374,10 +403,17 @@ class ExpenseViewModel(
         private val expenseRepository: ExpenseRepository,
         private val budgetRepository: BudgetRepository,
         private val smsParser: PaymentMessageParser,
+        private val cycleStartDayFlow: Flow<Int> = flowOf(1),
         private val onLedgerChanged: () -> Unit = {}
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            ExpenseViewModel(expenseRepository, budgetRepository, smsParser, onLedgerChanged) as T
+            ExpenseViewModel(
+                expenseRepository = expenseRepository,
+                budgetRepository = budgetRepository,
+                smsParser = smsParser,
+                cycleStartDayFlow = cycleStartDayFlow,
+                onLedgerChanged = onLedgerChanged
+            ) as T
     }
 }

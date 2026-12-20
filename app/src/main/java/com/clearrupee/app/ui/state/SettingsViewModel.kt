@@ -15,6 +15,7 @@ import com.clearrupee.app.domain.model.QuickPreset
 import com.clearrupee.app.domain.model.ThemeMode
 import com.clearrupee.app.domain.model.UserPreferences
 import com.clearrupee.app.domain.parser.FamAppEmailParser
+import com.clearrupee.app.domain.util.BillingCycle
 import com.clearrupee.app.widget.ClearRupeeWidgetProvider
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -83,6 +84,15 @@ class SettingsViewModel(
         viewModelScope.launch {
             preferencesRepository.setHideBalances(!preferences.value.hideBalances)
             ClearRupeeWidgetProvider.refreshAll(appContext)
+        }
+    }
+
+    fun setCycleStartDay(day: Int) {
+        val safeDay = BillingCycle.normalizeStartDay(day)
+        viewModelScope.launch {
+            preferencesRepository.setCycleStartDay(safeDay)
+            ClearRupeeWidgetProvider.refreshAll(appContext)
+            _messages.emit("Month start day set to ${BillingCycle.formatOrdinalDay(safeDay)}")
         }
     }
 

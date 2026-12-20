@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -50,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,6 +73,7 @@ import com.clearrupee.app.domain.model.BudgetValidator
 import com.clearrupee.app.domain.model.ExpenseCategory
 import com.clearrupee.app.domain.model.ThemeMode
 import com.clearrupee.app.domain.model.UserPreferences
+import com.clearrupee.app.domain.util.BillingCycle
 import com.clearrupee.app.domain.util.InrFormatter
 import com.clearrupee.app.ui.components.categoryIcon
 import com.clearrupee.app.ui.security.BiometricAvailability
@@ -96,13 +101,16 @@ fun SettingsScreen(
     onHideBalancesChange: (Boolean) -> Unit,
     onExportCsvClick: () -> Unit,
     onClearAllData: () -> Unit,
+    onCycleStartDayChange: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalClearRupeeColors.current.isDark
     var editingBudgetTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var budgetAmountInput by remember { mutableStateOf("") }
     var budgetError by remember { mutableStateOf<String?>(null) }
+    var showCycleDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    val normalizedCycleStartDay = BillingCycle.normalizeStartDay(preferences.cycleStartDay)
 
     var showEmailDialog by remember { mutableStateOf(false) }
     var emailInput by remember { mutableStateOf(emailUiState.configuredEmail) }
@@ -408,6 +416,11 @@ fun SettingsScreen(
         item(key = "budgets_section") {
             SettingsSection(title = "Monthly Budgets (INR)") {
                 Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    MonthStartDayRow(
+                        startDay = normalizedCycleStartDay,
+                        onClick = { showCycleDialog = true }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                     val overallLimit = budgets[BudgetKeys.OVERALL] ?: 0L
                     val allocatedSum = BudgetValidator.sumCategoryBudgets(budgets)
                     BudgetEditRow(
@@ -490,6 +503,18 @@ fun SettingsScreen(
                     .padding(top = 4.dp)
             )
         }
+    }
+
+    // Month Start Day Dialog
+    if (showCycleDialog) {
+        MonthStartDayDialog(
+            initialDay = normalizedCycleStartDay,
+            onDismiss = { showCycleDialog = false },
+            onSave = { selectedDay ->
+                onCycleStartDayChange(BillingCycle.normalizeStartDay(selectedDay))
+                showCycleDialog = false
+            }
+        )
     }
 
     // Budget Edit Dialog
@@ -826,6 +851,234 @@ private fun CleanSwitch(
             uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
             uncheckedBorderColor = MaterialTheme.colorScheme.outline
         )
+    )
+}
+
+@Composable
+private fun MonthStartDayRow(
+    startDay: Int,
+    onClick: () -> Unit
+) {
+    val safeDay = BillingCycle.normalizeStartDay(startDay)
+    val accentColor = MaterialTheme.colorScheme.primary
+    val subtitle = if (safeDay == BillingCycle.MIN_START_DAY) {
+        "Calendar month (1st – end)"
+    } else {
+        val currentRange = BillingCycle.rangeForKey(
+            BillingCycle.currentCycleKey(safeDay),
+            safeDay
+        )
+        "Cycle: ${currentRange.label}"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 15.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(accentColor.copy(alpha = 0.13f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CalendarMonth,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Month Start Day",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Normal),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Text(
+            text = BillingCycle.formatOrdinalDay(safeDay),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = accentColor
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MonthStartDayDialog(
+    initialDay: Int,
+    onDismiss: () -> Unit,
+    onSave: (Int) -> Unit
+) {
+    var selectedDay by remember(initialDay) {
+        mutableIntStateOf(BillingCycle.normalizeStartDay(initialDay))
+    }
+    val presets = listOf(1 to "1st", 15 to "15th", 20 to "20th", 25 to "25th", 31 to "Last")
+    val previewRange = BillingCycle.rangeForKey(
+        BillingCycle.currentCycleKey(selectedDay),
+        selectedDay
+    )
+    val canDecrement = selectedDay > BillingCycle.MIN_START_DAY
+    val canIncrement = selectedDay < BillingCycle.MAX_START_DAY
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Month Start Day") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "Choose the day your monthly budget cycle begins.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Quick presets",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        presets.forEach { (day, label) ->
+                            FilterChip(
+                                selected = selectedDay == day,
+                                onClick = { selectedDay = day },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                selectedDay = BillingCycle.normalizeStartDay(selectedDay - 1)
+                            },
+                            enabled = canDecrement,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = if (canDecrement) 1f else 0.45f)
+                            ),
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Remove,
+                                contentDescription = "Decrease start day",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "Day $selectedDay",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = BillingCycle.formatOrdinalDay(selectedDay),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                selectedDay = BillingCycle.normalizeStartDay(selectedDay + 1)
+                            },
+                            enabled = canIncrement,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = if (canIncrement) 1f else 0.45f)
+                            ),
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = "Increase start day",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Current cycle preview",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = previewRange.label,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Days 29–31 automatically use the last day of shorter months (like February).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(BillingCycle.normalizeStartDay(selectedDay)) },
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
     )
 }
 

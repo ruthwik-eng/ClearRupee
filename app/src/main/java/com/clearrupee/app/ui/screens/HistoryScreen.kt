@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -40,11 +42,18 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.clearrupee.app.domain.model.Expense
@@ -61,6 +70,7 @@ import com.clearrupee.app.ui.theme.categoryAccentColor
 @Composable
 fun HistoryScreen(
     state: HistoryUiState,
+    searchQuery: String,
     hideBalances: Boolean,
     onToggleHideBalances: () -> Unit,
     onCycleTheme: () -> Unit,
@@ -74,6 +84,14 @@ fun HistoryScreen(
 ) {
     val extended = LocalClearRupeeColors.current
     val isDark = extended.isDark
+    val focusManager = LocalFocusManager.current
+    // Synchronous local state ensures zero-lag typing, cursor stability, and IME composition
+    var localQuery by rememberSaveable { mutableStateOf(searchQuery) }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isEmpty() && localQuery.isNotEmpty()) {
+            localQuery = ""
+        }
+    }
 
     Column(
         modifier = modifier
@@ -114,10 +132,13 @@ fun HistoryScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Rounded Search Bar (clean single line)
+        // Rounded Search Bar (synchronous local state, clean single line)
         OutlinedTextField(
-            value = state.searchQuery,
-            onValueChange = onSearchChange,
+            value = localQuery,
+            onValueChange = { updated ->
+                localQuery = updated
+                onSearchChange(updated)
+            },
             placeholder = {
                 Text(
                     text = "Search item, merchant, ₹...",
@@ -133,8 +154,13 @@ fun HistoryScreen(
                 )
             },
             trailingIcon = {
-                if (state.searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchChange("") }) {
+                if (localQuery.isNotEmpty()) {
+                    IconButton(
+                        onClick = {
+                            localQuery = ""
+                            onSearchChange("")
+                        }
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = "Clear search"
@@ -143,6 +169,8 @@ fun HistoryScreen(
                 }
             },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
             shape = RoundedCornerShape(20.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surface,

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="add_cash"
+        android:shortcutLongLabel="@string/shortcut_add_cash"
+        android:shortcutShortLabel="@string/shortcut_add_cash">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="clearrupee://add-cash"
+            android:targetClass="com.clearrupee.app.MainActivity"
+            android:targetPackage="com.clearrupee.app" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="add_income"
+        android:shortcutLongLabel="@string/shortcut_add_received"
+        android:shortcutShortLabel="@string/shortcut_add_received">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="clearrupee://add-income"
+            android:targetClass="com.clearrupee.app.MainActivity"
+            android:targetPackage="com.clearrupee.app" />
+    </shortcut>
+</shortcuts>

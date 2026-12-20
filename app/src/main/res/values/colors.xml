@@ -1,0 +1,10 @@
+<resources>
+    <color name="widget_bg">#FFFFFFFF</color>
+    <color name="widget_border">#FFE2E8F0</color>
+    <color name="widget_text_primary">#FF0F172A</color>
+    <color name="widget_text_secondary">#FF475569</color>
+    <color name="widget_primary">#FF047857</color>
+    <color name="widget_primary_container">#FFD1FAE5</color>
+    <color name="widget_on_primary_container">#FF064E3B</color>
+    <color name="widget_preset_bg">#FFF6FAF8</color>
+</resources>
